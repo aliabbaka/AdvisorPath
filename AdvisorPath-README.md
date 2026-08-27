@@ -31,12 +31,21 @@ so you can see the multi-school behavior immediately.
 | `questions.py` | Decides which onboarding question comes next, based on what's been answered so far. Pure logic, no UI. | — new, but plain functions like the ones you already write |
 | `circuit_breaker.py` | Blocks unsafe/off-topic answers; checks the AI's output for made-up links and asks it to fix them. | — new |
 | `agents.py` | The three advisor personas, calling Groq. | Your `query.py` (grounded generation — same idea: never let the model answer from outside the data it was actually given) |
+| `check_links.py` | Requests every URL in a resources CSV and fills in its `verified` column. | — new |
+| `load_resources_csv.py` | Loads a cleaned, verified CSV into the database. | Replaces the old Supabase `resources_csv_to_sql.py` |
+| `test_advisorpath.py` | The test suite — 55 tests over the four modules that don't need a network or a browser. | — new |
 
-Every file except `app.py` was actually run and tested while building this
-(you can see the checks yourself — `python3 questions.py` runs a full trace
-through the onboarding flow on its own). `app.py` only got a syntax check,
-since Streamlit isn't installed in the environment I built this in — but
-everything it calls into was already verified separately.
+Run the tests any time with:
+
+```bash
+python3 -m unittest test_advisorpath -v
+```
+
+They cover the onboarding state machine, both circuit breaker layers, the
+database helpers, and the CSV loader. Each database test builds its own
+throwaway `.db` in a temp folder, so running them never touches your real
+`advisorpath.db`. `agents.py` isn't covered (every path calls Groq) and
+neither is `app.py` (it needs a live Streamlit session).
 
 ## 3. What's the same as before, just in different tools
 
@@ -56,28 +65,53 @@ everything it calls into was already verified separately.
   Whitman's — because it's reading from the database, not a hardcoded
   question.
 
-## 4. Making it actually yours
+## 4. Loading the real resource catalog
 
-Right now `db.py`'s `seed_if_empty()` function fills in a handful of made-up
-courses. To make this real for Whitman:
+`db.py`'s `seed_if_empty()` only holds a handful of starter rows. The full
+catalog lives in a CSV and gets loaded in two steps:
 
-1. Open `db.py`, find the `seed_if_empty()` function.
-2. Replace the `courses` list with Whitman's real catalog (same shape: id,
-   institution_id, code, title, description, prerequisites, tags).
-3. Replace/add to the `resources` list with real links — this is exactly
-   what the CS_Resources data from earlier is for. You don't need the
-   Supabase import scripts anymore; just turn each row into a Python tuple
-   in this same list.
-4. Delete `advisorpath.db` and re-run the app — it'll regenerate with your
-   real data.
+```bash
+# 1. Check every link and fill in the `verified` column
+python3 check_links.py resources_draft_PREVIEW.csv -o resources_cleaned.csv
+
+# 2. Load the rows that passed
+python3 load_resources_csv.py resources_cleaned.csv
+```
+
+Between those two steps is the part no script can do for you: reading the
+rows and deciding which ones are actually worth a student's time, cutting
+the ones flagged `duplicate_of_row`, and fixing titles the PDF extractor
+mangled. `check_links.py` only tells you a URL *resolves* — a live link to
+something irrelevant is still a row to delete.
+
+A few things the loader deliberately refuses:
+
+- **Rows with a blank `verified` column.** Nothing downstream re-checks a
+  URL: `agents.py` verifies that a cited resource *exists in the database*,
+  so a dead link in the database is a dead link shown to a student. Pass
+  `--allow-unverified` to bypass this while testing. Rows explicitly marked
+  `false` are never loaded, flag or not.
+- **Rows whose URL is already in the database**, so re-running the loader
+  is safe and nothing lands on a roadmap twice.
+- **Rows with no recognized tag.** The only tags the app ever queries are
+  the six onboarding interests (`ai-ml`, `cybersecurity`, `devops-systems`,
+  `web-mobile`, `data-science`, `theory-research`). A row tagged anything
+  else is invisible to every student, so it's skipped and reported.
+
+To change the *courses* instead, edit the `courses` list in
+`seed_if_empty()` (same shape: id, institution_id, code, title,
+description, prerequisites, tags), delete `advisorpath.db`, and re-run.
 
 ## 5. Putting this on GitHub
 
-Same idea as before: commit everything except what `.gitignore` already
-excludes.
+Commit everything except what `.gitignore` already excludes.
 
 - **Commit:** every `.py` file, `requirements.txt`, `.env.example`,
-  `README.md`, `.gitignore`.
-- **Never commit:** `.env` (your real key) or `advisorpath.db` (it's just a
-  local file that regenerates for anyone who runs the app — like a build
-  artifact, not source code).
+  `AdvisorPath-README.md`, `.gitignore`, and your cleaned resources CSV.
+- **Never commit:** `.env` (your real key) or `advisorpath.db`.
+
+Committing the cleaned CSV matters more than it looks. `advisorpath.db` is
+gitignored and regenerates from `seed_if_empty()` alone, so the CSV is the
+only copy of your resource catalog that actually travels with the repo.
+Anyone cloning it runs the two commands in section 4 to rebuild the same
+database you have.
