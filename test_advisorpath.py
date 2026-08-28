@@ -346,6 +346,18 @@ class TestInterestExpansion(DatabaseTestCase):
         self.assertEqual(after.pop(items[0]["id"]), 1)
         self.assertTrue(all(flag == 0 for flag in after.values()))
 
+    def test_chat_transcripts_persistence(self):
+        student_id = self.new_student()
+        db.save_chat_message(student_id, "Agent A", "Hello there!")
+        db.save_chat_message(student_id, "User", "I am interested in AI.")
+
+        history = db.get_chat_transcripts(student_id)
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["speaker"], "Agent A")
+        self.assertEqual(history[0]["content"], "Hello there!")
+        self.assertEqual(history[1]["speaker"], "User")
+        self.assertEqual(history[1]["content"], "I am interested in AI.")
+
 
 # --------------------------------------------------------------------------
 # load_resources_csv.py

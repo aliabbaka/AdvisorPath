@@ -84,6 +84,14 @@ def init_db():
             resolved_url TEXT,
             claimed INTEGER DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS chat_transcripts (
+            id TEXT PRIMARY KEY,
+            student_id TEXT NOT NULL,
+            speaker TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -327,6 +335,26 @@ def add_interest(student_id, institution_id, tag):
     if new_rows:
         insert_roadmap_items(student_id, new_rows)
     return new_rows
+
+
+def save_chat_message(student_id, speaker, content):
+    conn = get_connection()
+    conn.execute(
+        "INSERT INTO chat_transcripts (id, student_id, speaker, content, created_at) VALUES (?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), student_id, speaker, content, datetime.now(timezone.utc).isoformat()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_chat_transcripts(student_id):
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT speaker, content, created_at FROM chat_transcripts WHERE student_id = ? ORDER BY created_at ASC",
+        (student_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 def reveal_more_resources(student_id, tag):
