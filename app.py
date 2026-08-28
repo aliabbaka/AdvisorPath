@@ -1,15 +1,8 @@
 """
-app.py — AdvisorPath, single-file Streamlit app.
+app.py — AdvisorPath, dynamic multi-agent conversational advising platform.
 
-Run it with:
+Run with:
     streamlit run app.py
-
-Streamlit reruns this whole file top-to-bottom every time you click
-something. `st.session_state` is the only thing that survives between
-reruns — it's doing the same job as saved state anywhere else, just with a
-different mental model: instead of one part of the page updating in place,
-the whole script just runs again, remembers what happened before, and
-picks up where it left off.
 """
 
 import streamlit as st
@@ -24,211 +17,375 @@ load_dotenv()
 db.init_db()
 db.seed_if_empty()
 
-st.set_page_config(page_title="AdvisorPath", page_icon="🧭")
+st.set_page_config(page_title="AdvisorPath — Dynamic AI Advising", page_icon="🧭", layout="wide")
 
-# One block of custom styling for the timeline look — everything else in
-# this file is plain Streamlit calls. `[data-testid="stAppViewContainer"]`
-# is Streamlit's own internal name for the page background; if a future
-# Streamlit version renames it, the gradient just won't show — nothing
-# else breaks, since every widget below is still a normal st.* call.
-TIMELINE_CSS = """
+# Custom styling for agent themes and timeline
+APP_CSS = """
 <style>
 [data-testid="stAppViewContainer"] {
-    background: linear-gradient(180deg, #2b2fad 0%, #6a3fb5 45%, #9b3fb0 75%, #c23fa0 100%);
+    background: linear-gradient(180deg, #181926 0%, #201e38 50%, #1a162b 100%);
+    color: #f0f0f5;
 }
+
+.agent-badge-A {
+    background-color: #1e3a8a;
+    color: #93c5fd;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 0.8rem;
+    display: inline-block;
+    margin-bottom: 4px;
+}
+
+.agent-badge-B {
+    background-color: #064e3b;
+    color: #6ee7b7;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 0.8rem;
+    display: inline-block;
+    margin-bottom: 4px;
+}
+
+.agent-badge-C {
+    background-color: #581c87;
+    color: #d8b4fe;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 0.8rem;
+    display: inline-block;
+    margin-bottom: 4px;
+}
+
+.user-badge {
+    background-color: #374151;
+    color: #f3f4f6;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 0.8rem;
+    display: inline-block;
+    margin-bottom: 4px;
+}
+
+.chat-bubble {
+    background: rgba(255, 255, 255, 0.05);
+    border-left: 4px solid #6366f1;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+}
+
+.chat-bubble-A { border-left-color: #3b82f6; }
+.chat-bubble-B { border-left-color: #10b981; }
+.chat-bubble-C { border-left-color: #a855f7; }
+.chat-bubble-User { border-left-color: #9ca3af; }
+
 .roadmap-eyebrow {
     color: rgba(255,255,255,0.8); letter-spacing: 3px; font-size: 0.75rem;
     text-transform: uppercase; text-align: center; font-weight: 700; margin-bottom: 0;
 }
 .roadmap-title {
-    color: white; text-align: center; font-weight: 800; font-size: 2.2rem;
-    margin-top: 0; margin-bottom: 2rem;
+    color: white; text-align: center; font-weight: 800; font-size: 1.8rem;
+    margin-top: 0; margin-bottom: 1.5rem;
 }
 .timeline-card {
-    background: rgba(30, 20, 70, 0.55); border-radius: 14px; padding: 14px 18px;
-    color: white; margin-bottom: 6px;
+    background: rgba(30, 20, 70, 0.65); border-radius: 12px; padding: 12px 16px;
+    color: white; margin-bottom: 10px; border: 1px solid rgba(255,255,255,0.1);
 }
 .timeline-card .horizon-label {
-    font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px; opacity: 0.75;
-    margin-bottom: 4px;
+    font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px; opacity: 0.8;
+    margin-bottom: 4px; color: #a7f3d0;
 }
-.timeline-node { display: flex; flex-direction: column; align-items: center; height: 100%; }
-.timeline-dot {
-    width: 16px; height: 16px; border-radius: 50%; background: white; flex-shrink: 0;
-    box-shadow: 0 0 0 4px rgba(255,255,255,0.25);
+.skill-gap-box {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid #ef4444;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+    color: #fca5a5;
+    margin-top: 6px;
 }
-.timeline-line { width: 3px; flex-grow: 1; min-height: 50px; background: rgba(255,255,255,0.6); }
 </style>
 """
 
-# ── session state: the conversation so far, plus which "page" we're on ────
+st.markdown(APP_CSS, unsafe_allow_html=True)
+
+# ── session state initialization ──────────────────────────────────────────
 defaults = {
-    "answered": {},           # question_id -> raw answer (used for logic)
-    "answer_labels": {},      # question_id -> human-readable answer (used for display)
-    "phase": "onboarding",    # "onboarding" or "dashboard"
-    "background_course_options": [],
+    "student_id": None,
+    "institution_id": "whitman",
+    "year": "sophomore",
+    "interests": ["ai-ml", "cybersecurity"],
+    "completed_courses": [],
+    "chat_messages": [],
+    "recommendations": None,
+    "show_split_screen": False,
     "blocked_reason": None,
     "roadmap_items": [],
-    "student_id": None,
 }
 for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
 
-st.title("🧭 AdvisorPath")
+# Initialize student ID in db if not present
+if not st.session_state.student_id:
+    student_id = db.insert_student_profile(
+        st.session_state.institution_id,
+        st.session_state.year,
+        st.session_state.interests,
+        st.session_state.completed_courses,
+        "beginner",
+    )
+    st.session_state.student_id = student_id
+    st.session_state.roadmap_items = db.get_roadmap_items(student_id)
+
+    # Initial welcoming greeting from Agent A
+    welcome_msg = (
+        "Hello! We're your AI advising team. I'm Agent A (Academic Tracker), and alongside "
+        "Agent B (Professional Matcher) and Agent C (Visionary Futurist), we're here to help shape your personalized path. "
+        "Tell us: what CS or STEM topics excite you right now, and what projects or courses have you taken?"
+    )
+    st.session_state.chat_messages.append({"speaker": "Agent A", "agent_id": "A", "content": welcome_msg})
+    db.save_chat_message(student_id, "Agent A", welcome_msg)
+
+st.title("🧭 AdvisorPath — Interactive Multi-Agent Advising")
 
 
-def commit_answer(step, answer):
-    text_to_screen = " ".join(answer) if isinstance(answer, list) else str(answer)
-    is_safe, reason = screen_input(text_to_screen)
+# ── Header & Setup Sidebar ────────────────────────────────────────────────
+with st.sidebar:
+    st.header("⚙️ Student Setup")
+    institutions = db.get_institutions()
+    inst_options = {i["id"]: i["name"] for i in institutions}
+    chosen_inst = st.selectbox(
+        "University / Institution",
+        options=list(inst_options.keys()),
+        format_func=lambda k: inst_options[k],
+        index=0 if st.session_state.institution_id == "whitman" else 1,
+    )
+    st.session_state.institution_id = chosen_inst
+
+    chosen_year = st.selectbox(
+        "Current Year",
+        options=["first-year", "sophomore", "junior", "senior"],
+        index=["first-year", "sophomore", "junior", "senior"].index(st.session_state.year),
+    )
+    st.session_state.year = chosen_year
+
+    st.markdown("---")
+    st.markdown("### 🤖 Your Advisory Team")
+    st.markdown('<span class="agent-badge-A">🎓 Agent A</span> Academic Tracker (Unlocked Courses & Skills)', unsafe_allow_html=True)
+    st.markdown('<span class="agent-badge-B">💼 Agent B</span> Professional Matcher (Real Opportunities & Projects)', unsafe_allow_html=True)
+    st.markdown('<span class="agent-badge-C">🚀 Agent C</span> Visionary Futurist (Next Horizons & Advanced Roles)', unsafe_allow_html=True)
+
+    st.markdown("---")
+    if st.button("Reset Conversation & Roadmap"):
+        st.session_state.chat_messages = []
+        st.session_state.recommendations = None
+        st.session_state.show_split_screen = False
+        st.session_state.student_id = None
+        st.rerun()
+
+
+# ── Profile Dict Helper ──────────────────────────────────────────────────
+def get_current_profile():
+    return {
+        "institution_id": st.session_state.institution_id,
+        "year": st.session_state.year,
+        "interests": st.session_state.interests,
+        "completed_courses": st.session_state.completed_courses,
+        "experience_level": "beginner",
+    }
+
+
+# ── Chat Handler ──────────────────────────────────────────────────────────
+def handle_user_message(user_input):
+    is_safe, reason = screen_input(user_input)
     if not is_safe:
         st.session_state.blocked_reason = reason
         st.rerun()
         return
 
-    options_map = dict(step["options"]) if step["options"] else {}
-    if isinstance(answer, list):
-        label = ", ".join(options_map.get(a, a) for a in answer)
-    else:
-        label = options_map.get(answer, answer)
+    # 1. Append user message
+    student_id = st.session_state.student_id
+    st.session_state.chat_messages.append({"speaker": "User", "agent_id": "User", "content": user_input})
+    db.save_chat_message(student_id, "User", user_input)
 
-    st.session_state.answered[step["id"]] = answer
-    st.session_state.answer_labels[step["id"]] = label
+    # Detect interests from user text simple heuristic update
+    text_lower = user_input.lower()
+    for tag in questions.INTEREST_LABELS:
+        if tag.replace("-", " ") in text_lower or questions.INTEREST_LABELS[tag].lower() in text_lower:
+            if tag not in st.session_state.interests:
+                st.session_state.interests.append(tag)
 
-    # If the NEXT step needs real course codes from this student's school,
-    # fetch them now — before the rerun tries to render that question.
-    if questions.needs_course_context(st.session_state.answered):
-        institution_id = st.session_state.answered["institution"]
-        top_interest = questions.get_top_interest(st.session_state.answered["interests"])
-        st.session_state.background_course_options = db.get_courses(institution_id, tag=top_interest)
+    # 2. Pick next responding agent based on sequence or user prompt
+    last_agent = next((m["agent_id"] for m in reversed(st.session_state.chat_messages) if m["agent_id"] in ("A", "B", "C")), "C")
+    next_agent = {"A": "B", "B": "C", "C": "A"}.get(last_agent, "A")
+
+    # Format transcript history for the agent
+    history = [
+        {"speaker": m["speaker"], "content": m["content"]}
+        for m in st.session_state.chat_messages
+    ]
+
+    try:
+        reply = agents.run_chat_agent(next_agent, history, profile_context=get_current_profile())
+    except Exception as e:
+        reply = f"Thank you for sharing that! (Note: Could not reach Groq: {e})"
+
+    speaker_name = f"Agent {next_agent}"
+    st.session_state.chat_messages.append({"speaker": speaker_name, "agent_id": next_agent, "content": reply})
+    db.save_chat_message(student_id, speaker_name, reply)
 
     st.rerun()
 
 
-def render_onboarding():
-    institutions = db.get_institutions()
-    answered = st.session_state.answered
+# ── Render Chat Interface ─────────────────────────────────────────────────
+def render_chat_panel():
+    st.subheader("💬 Live Multi-Agent Advising Chat")
+    st.caption("Chat dynamically with your advisors to narrow down your interests and explore opportunities.")
 
-    # Recap of everything answered so far, like chat bubbles scrolling up.
-    for step_id in answered:
-        st.caption(step_id.replace("_", " "))
-        st.markdown(f"**{st.session_state.answer_labels.get(step_id, answered[step_id])}**")
+    chat_container = st.container()
+    with chat_container:
+        for m in st.session_state.chat_messages:
+            agent_id = m.get("agent_id", "User")
+            speaker = m.get("speaker", "User")
+            content = m.get("content", "")
 
-    step = questions.get_next_step(answered, institutions, st.session_state.background_course_options)
+            badge_class = f"agent-badge-{agent_id}" if agent_id in ("A", "B", "C") else "user-badge"
+            bubble_class = f"chat-bubble-{agent_id}"
 
-    if step is None:
-        finish_onboarding()
-        return
-
-    st.subheader(step["prompt"])
-
-    if step["type"] == "single":
-        with st.form(key=f"form_{step['id']}"):
-            choice = st.radio(
-                "Pick one:",
-                options=[value for value, _ in step["options"]],
-                format_func=lambda v: dict(step["options"])[v],
-                label_visibility="collapsed",
-            )
-            if st.form_submit_button("Continue"):
-                commit_answer(step, choice)
-
-    elif step["type"] == "multi":
-        with st.form(key=f"form_{step['id']}"):
-            chosen = st.multiselect(
-                "Pick all that fit:",
-                options=[value for value, _ in step["options"]],
-                format_func=lambda v: dict(step["options"])[v],
-                label_visibility="collapsed",
-            )
-            if st.form_submit_button("Continue"):
-                if chosen:
-                    commit_answer(step, chosen)
-                else:
-                    st.warning("Pick at least one.")
-
-    elif step["type"] == "free-text":
-        with st.form(key=f"form_{step['id']}"):
-            text = st.text_area("Your answer:", label_visibility="collapsed")
-            if st.form_submit_button("Continue"):
-                if text.strip():
-                    commit_answer(step, text)
-                else:
-                    st.warning("Type a sentence or two first.")
-
-
-def finish_onboarding():
-    answered = st.session_state.answered
-
-    bg_answer = next((v for k, v in answered.items() if k.startswith("background_")), None)
-    completed_courses = [bg_answer] if bg_answer not in (None, "none", "other", "yes") else []
-
-    profile = {
-        "institution_id": answered["institution"],
-        "year": answered["year"],
-        "interests": answered["interests"],
-        "completed_courses": completed_courses,
-        "experience_level": answered.get("experience", "none"),
-    }
-
-    student_id = db.insert_student_profile(
-        profile["institution_id"], profile["year"], profile["interests"],
-        profile["completed_courses"], profile["experience_level"],
-    )
-    st.session_state.student_id = student_id
-
-    with st.spinner("Matching your profile against the course and resource database…"):
-        try:
-            roadmap_items = agents.generate_roadmap(profile, student_id)
-        except Exception as e:
-            # Same failure mode you already fixed once in the AI201 project:
-            # a missing/bad GROQ_API_KEY throwing a raw error instead of a
-            # readable message. Show it in the UI instead of crashing.
-            st.error(
-                f"Couldn't reach Groq: {e}\n\n"
-                "Check that GROQ_API_KEY is set in your .env file (see .env.example)."
-            )
-            st.stop()
-
-    st.session_state.roadmap_items = roadmap_items
-    st.session_state.phase = "dashboard"
-    st.rerun()
-
-
-def render_dashboard():
-    st.markdown(TIMELINE_CSS, unsafe_allow_html=True)
-    st.markdown('<p class="roadmap-eyebrow">Customizable Timeline</p>', unsafe_allow_html=True)
-    st.markdown('<p class="roadmap-title">Your Roadmap</p>', unsafe_allow_html=True)
-
-    render_timeline(st.session_state.roadmap_items)
-    render_add_interest_section()
-
-
-def render_timeline(items):
-    horizon_order = {"now-open": 0, "active-contribution": 1, "next-horizon": 2}
-    horizon_labels = {
-        "now-open": "Now Open", "active-contribution": "Active Contribution", "next-horizon": "Next Horizon",
-    }
-    lane_badges = {"academic": "🎓 Academic", "professional": "💼 Professional"}
-
-    if not items:
-        st.info("Nothing here yet.")
-        return
-
-    ordered = sorted(items, key=lambda i: horizon_order.get(i["horizon"], 99))
-
-    for idx, item in enumerate(ordered):
-        left, mid, right = st.columns([5, 1, 5])
-
-        with mid:
             st.markdown(
-                '<div class="timeline-node"><div class="timeline-dot"></div><div class="timeline-line"></div></div>',
+                f'''<div class="chat-bubble {bubble_class}">
+                    <span class="{badge_class}">{speaker}</span><br>
+                    <span>{content}</span>
+                </div>''',
                 unsafe_allow_html=True,
             )
 
-        # Alternates sides, same rhythm as the reference layout.
-        target = right if idx % 2 == 0 else left
-        with target:
+    # User input chat box
+    with st.form(key="chat_input_form", clear_on_submit=True):
+        user_input = st.text_input("Type a message or answer advisor questions:", placeholder="e.g. I enjoyed Data Structures and want to explore Cybersecurity...")
+        cols = st.columns([4, 3])
+        with cols[0]:
+            submit_msg = st.form_submit_button("Send Message 🚀")
+        with cols[1]:
+            ready_advice = st.form_submit_button("✨ Ready for Advice / Recommendations")
+
+        if submit_msg and user_input.strip():
+            handle_user_message(user_input.strip())
+        elif ready_advice:
+            trigger_advice_generation()
+
+
+def trigger_advice_generation():
+    profile = get_current_profile()
+    student_id = st.session_state.student_id
+
+    with st.spinner("Advisors are reviewing candidates, checking prerequisites, and organizing advice proposals..."):
+        try:
+            proposals = agents.generate_recommendations_proposal(profile, st.session_state.chat_messages)
+        except Exception as e:
+            st.error(f"Error generating advice proposals: {e}")
+            return
+
+    st.session_state.recommendations = proposals
+    st.session_state.show_split_screen = True
+
+    # Add advisor announcement to chat
+    announcement = (
+        "We've analyzed your profile and candidate opportunities! Review our tailored proposals below. "
+        "Select whichever items fit your goal to build your private roadmap on the right."
+    )
+    st.session_state.chat_messages.append({"speaker": "Team Advisor", "agent_id": "A", "content": announcement})
+    db.save_chat_message(student_id, "Team Advisor", announcement)
+    st.rerun()
+
+
+# ── Render Advice Proposals Section ────────────────────────────────────────
+def render_advice_proposals():
+    st.markdown("---")
+    st.markdown("### 🎯 Agent Recommendations & Proposals")
+    st.caption("Select items proposed by each agent to add to your private roadmap on the right.")
+
+    proposals = st.session_state.recommendations
+    if not proposals:
+        st.info("No recommendations generated yet. Click 'Ready for Advice' above!")
+        return
+
+    agent_titles = {
+        "A": "🎓 Agent A (Academic Tracker — Open & Required Courses)",
+        "B": "💼 Agent B (Professional Matcher — Active Opportunities & Projects)",
+        "C": "🚀 Agent C (Visionary Futurist — Next Horizon & Advanced Goals)",
+    }
+
+    for agent_id in ["A", "B", "C"]:
+        items = proposals.get(agent_id, [])
+        with st.expander(agent_titles[agent_id], expanded=True):
+            if not items:
+                st.write("No specific items proposed for this category.")
+                continue
+
+            for idx, item in enumerate(items):
+                col_info, col_btn = st.columns([4, 1])
+                with col_info:
+                    st.markdown(f"**{item['title']}**")
+                    st.markdown(f"<span style='font-size:0.85rem;'>{item['description']}</span>", unsafe_allow_html=True)
+
+                    if item.get("skill_gap"):
+                        st.markdown(f'<div class="skill-gap-box">⚠️ <b>Skill Gap / Prerequisite:</b> {item["skill_gap"]}</div>', unsafe_allow_html=True)
+
+                    if item.get("resolved_url"):
+                        st.markdown(f'<a href="{item["resolved_url"]}" target="_blank" style="font-size:0.8rem; color:#a7f3d0;">Verified Resource Link ↗</a>', unsafe_allow_html=True)
+
+                with col_btn:
+                    btn_key = f"add_proposal_{agent_id}_{idx}_{item['reference_id']}"
+                    # Check if already added
+                    already_added = any(r["reference_id"] == item["reference_id"] for r in st.session_state.roadmap_items)
+                    if already_added:
+                        st.caption("✅ On Roadmap")
+                    else:
+                        if st.button("➕ Add", key=btn_key):
+                            add_item_to_roadmap(item)
+
+
+def add_item_to_roadmap(item):
+    student_id = st.session_state.student_id
+    db.insert_roadmap_items(student_id, [item])
+    st.session_state.roadmap_items = db.get_roadmap_items(student_id)
+
+    # Dynamic Agent Reaction in chat transcript
+    reactions = agents.evaluate_roadmap_addition(student_id, item, get_current_profile(), st.session_state.roadmap_items)
+    for agent_name, reaction in reactions.items():
+        agent_code = "A" if "A" in agent_name else ("B" if "B" in agent_name else "C")
+        st.session_state.chat_messages.append({"speaker": agent_name, "agent_id": agent_code, "content": reaction})
+        db.save_chat_message(student_id, agent_name, reaction)
+
+    st.toast(f"Added '{item['title']}' to your private roadmap!")
+    st.rerun()
+
+
+# ── Render Private Roadmap Panel ─────────────────────────────────────────
+def render_roadmap_panel():
+    st.markdown('<p class="roadmap-eyebrow">Personal Timeline</p>', unsafe_allow_html=True)
+    st.markdown('<p class="roadmap-title">Your Private Roadmap</p>', unsafe_allow_html=True)
+
+    items = st.session_state.roadmap_items
+    if not items:
+        st.info("Your roadmap is currently empty. Pick items from the Advisor Proposals or explore below to populate it!")
+    else:
+        horizon_order = {"now-open": 0, "active-contribution": 1, "next-horizon": 2}
+        horizon_labels = {
+            "now-open": "Now Open", "active-contribution": "Active Contribution", "next-horizon": "Next Horizon",
+        }
+        lane_badges = {"academic": "🎓 Academic", "professional": "💼 Professional"}
+
+        ordered = sorted(items, key=lambda i: horizon_order.get(i["horizon"], 99))
+
+        for idx, item in enumerate(ordered):
             st.markdown(
                 f'''<div class="timeline-card">
                     <div class="horizon-label">{horizon_labels.get(item["horizon"], item["horizon"])}
@@ -238,64 +395,67 @@ def render_timeline(items):
                 </div>''',
                 unsafe_allow_html=True,
             )
-            if item["resolved_url"]:
+            if item.get("resolved_url"):
                 st.markdown(
-                    f'<a href="{item["resolved_url"]}" target="_blank" style="color:#e3d9ff;">Open link ↗</a>',
+                    f'<a href="{item["resolved_url"]}" target="_blank" style="color:#e3d9ff; font-size:0.8rem;">Open verified link ↗</a>',
                     unsafe_allow_html=True,
                 )
-            if item["claimed"]:
-                st.caption("✅ Claimed")
-            elif st.button("Claim waypoint", key=f"claim_{item['id']}"):
-                db.claim_roadmap_item(item["id"])
-                st.session_state.roadmap_items = db.get_roadmap_items(st.session_state.student_id)
-                st.rerun()
+
+            col1, col2 = st.columns([1, 1])
+            with col1:
+                if item["claimed"]:
+                    st.caption("✅ Completed")
+                elif st.button("Mark Completed", key=f"claim_{item['id']}"):
+                    db.claim_roadmap_item(item["id"])
+                    st.session_state.roadmap_items = db.get_roadmap_items(st.session_state.student_id)
+                    st.rerun()
+
+    render_add_interest_section()
 
 
 def render_add_interest_section():
     st.markdown("---")
-    st.markdown("#### Want to add something to your roadmap?")
-    st.caption(
-        "This part doesn't call the AI again — it just looks up matching rows already "
-        "in the database, the same way db.get_courses() does."
-    )
+    st.markdown("#### Explore More Catalog Topics")
 
-    current = set(st.session_state.answered.get("interests", []))
+    current = set(st.session_state.interests)
     available = [tag for tag in questions.INTEREST_LABELS if tag not in current]
 
     if available:
-        col1, col2 = st.columns([3, 1])
+        col1, col2 = st.columns([2, 1])
         with col1:
             chosen_tag = st.selectbox(
-                "Explore a new area",
+                "Explore new domain",
                 options=available,
                 format_func=lambda t: questions.INTEREST_LABELS[t],
                 label_visibility="collapsed",
             )
         with col2:
-            if st.button("Add to roadmap"):
-                institution_id = st.session_state.answered["institution"]
+            if st.button("Add Topic"):
+                institution_id = st.session_state.institution_id
                 added = db.add_interest(st.session_state.student_id, institution_id, chosen_tag)
                 db.add_interest_to_profile(st.session_state.student_id, chosen_tag)
-                st.session_state.answered["interests"] = list(current) + [chosen_tag]
+                st.session_state.interests.append(chosen_tag)
                 st.session_state.roadmap_items = db.get_roadmap_items(st.session_state.student_id)
-                st.toast(f"Added {len(added)} new items for {questions.INTEREST_LABELS[chosen_tag]}.")
+                st.toast(f"Added {len(added)} items for {questions.INTEREST_LABELS[chosen_tag]}.")
                 st.rerun()
 
-    for tag in sorted(current):
-        if st.button(f"Show more resources for {questions.INTEREST_LABELS[tag]}", key=f"more_{tag}"):
-            added = db.reveal_more_resources(st.session_state.student_id, tag)
-            st.session_state.roadmap_items = db.get_roadmap_items(st.session_state.student_id)
-            st.toast(f"Added {len(added)} more." if added else "Nothing new — you already have it all.")
-            st.rerun()
 
-
-# ── main render ─────────────────────────────────────────────────────────
+# ── Main Render Layout ────────────────────────────────────────────────────
 if st.session_state.blocked_reason:
     st.warning(f"**{SAFE_FALLBACK_TITLE}**\n\n{st.session_state.blocked_reason}")
     if st.button("Try again"):
         st.session_state.blocked_reason = None
         st.rerun()
-elif st.session_state.phase == "onboarding":
-    render_onboarding()
+
+elif not st.session_state.show_split_screen:
+    # Full screen conversation before recommendations start
+    render_chat_panel()
+
 else:
-    render_dashboard()
+    # Split screen layout: Chat + Proposals on Left, Private Roadmap on Right
+    left_col, right_col = st.columns([3, 2])
+    with left_col:
+        render_chat_panel()
+        render_advice_proposals()
+    with right_col:
+        render_roadmap_panel()
